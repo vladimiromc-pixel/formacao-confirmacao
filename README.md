@@ -12,10 +12,12 @@ Aplicação web para envio de convites de confirmação de participações em fo
 ## Configuração
 
 1. Copie o ficheiro `.env.example` para `.env`
-2. Preencha as credenciais SMTP:
-   - `SMTP_USER`: O seu email (ex: vladimiro.viana@monte.pt)
-   - `SMTP_PASS`: A sua password de email
-3. O servidor SMTP já está configurado para Microsoft 365
+2. Preencha as credenciais Microsoft Graph:
+   - `GRAPH_TENANT_ID`: Tenant ID do Entra ID
+   - `GRAPH_CLIENT_ID`: Client ID da aplicação
+   - `GRAPH_CLIENT_SECRET`: Client secret da aplicação
+   - `SMTP_FROM`: Remetente (ex: vladimiro.viana@monte.pt)
+3. O envio de email é feito via Microsoft Graph (`/users/{from}/sendMail`), com consentimento de administrador para `Mail.Send`
 
 ## Como Usar
 

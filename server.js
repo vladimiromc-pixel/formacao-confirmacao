@@ -1,6 +1,5 @@
 require('dotenv').config();
 const express = require('express');
-const sgMail = require('@sendgrid/mail');
 const { v4: uuidv4 } = require('uuid');
 const fs = require('fs');
 const path = require('path');
@@ -11,6 +10,60 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 app.use(express.static('public'));
+
+// ─── Envio de email via Microsoft Graph (client_credentials) ───
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+let graphToken = null;
+let graphTokenExp = 0;
+
+function graphConfigurado() {
+  return !!(process.env.GRAPH_TENANT_ID && process.env.GRAPH_CLIENT_ID
+            && process.env.GRAPH_CLIENT_SECRET && process.env.SMTP_FROM);
+}
+
+async function obterGraphToken() {
+  if (graphToken && Date.now() < graphTokenExp - 60000) return graphToken;
+  const url = `https://login.microsoftonline.com/${process.env.GRAPH_TENANT_ID}/oauth2/v2.0/token`;
+  const dados = new URLSearchParams({
+    grant_type: 'client_credentials',
+    client_id: process.env.GRAPH_CLIENT_ID,
+    client_secret: process.env.GRAPH_CLIENT_SECRET,
+    scope: 'https://graph.microsoft.com/.default'
+  });
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: dados
+  });
+  const corpo = await resp.text();
+  if (!resp.ok) throw new Error(`Autenticação Graph falhou (HTTP ${resp.status}): ${corpo.slice(0, 300)}`);
+  const json = JSON.parse(corpo);
+  graphToken = json.access_token;
+  graphTokenExp = Date.now() + (json.expires_in || 3600) * 1000;
+  return graphToken;
+}
+
+async function enviarEmailGraph({ para, assunto, html }) {
+  const token = await obterGraphToken();
+  const msg = {
+    subject: assunto,
+    body: { contentType: 'HTML', content: html },
+    toRecipients: [{ emailAddress: { address: para } }]
+  };
+  const resp = await fetch(
+    `${GRAPH}/users/${encodeURIComponent(process.env.SMTP_FROM)}/sendMail`,
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: msg, saveToSentItems: true })
+    }
+  );
+  if (resp.status !== 202 && resp.status !== 200) {
+    const corpo = await resp.text();
+    throw new Error(`sendMail HTTP ${resp.status}: ${corpo.slice(0, 300)}`);
+  }
+  return true;
+}
 
 const confirmacoes = {};
 const CONFIRMACOES_FILE = path.join(__dirname, 'confirmacoes.json');
@@ -28,12 +81,10 @@ function saveConfirmacoes() {
 
 loadConfirmacoes();
 
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-
 app.get('/api/config-check', (req, res) => {
   res.json({
-    configured: !!process.env.SENDGRID_API_KEY,
-    smtpUser: process.env.SENDGRID_API_KEY ? '***configurado***' : 'nao configurado'
+    configured: graphConfigurado(),
+    smtpUser: graphConfigurado() ? '***configurado***' : 'nao configurado'
   });
 });
 
@@ -89,10 +140,9 @@ app.post('/api/enviar-confirmacoes', async (req, res) => {
       `;
 
       try {
-        await sgMail.send({
-          from: process.env.SMTP_FROM || process.env.SMTP_USER,
-          to: participante.email,
-          subject: `Confirmação: ${formacao} - ${data}`,
+        await enviarEmailGraph({
+          para: participante.email,
+          assunto: `Confirmação: ${formacao} - ${data}`,
           html: htmlContent
         });
         resultados.push({ nome: participante.nome, email: participante.email, status: 'enviado' });
@@ -195,5 +245,5 @@ app.get('/api/formacoes', (req, res) => {
 
 app.listen(PORT, () => {
   console.log(`Servidor a correr em http://localhost:${PORT}`);
-  console.log(`Configuração SMTP: ${process.env.SMTP_USER ? 'Configurado' : 'NÃO CONFIGURADO - ver ficheiro .env'}`);
+  console.log(`Envio de email: ${graphConfigurado() ? 'Microsoft Graph (configurado)' : 'NÃO CONFIGURADO - ver ficheiro .env (GRAPH_TENANT_ID/GRAPH_CLIENT_ID/GRAPH_CLIENT_SECRET/SMTP_FROM)'}`);
 });
