@@ -82,9 +82,12 @@ function saveConfirmacoes() {
 loadConfirmacoes();
 
 app.get('/api/config-check', (req, res) => {
+  const obrigatorias = ['GRAPH_TENANT_ID', 'GRAPH_CLIENT_ID', 'GRAPH_CLIENT_SECRET', 'SMTP_FROM'];
+  const emFalta = obrigatorias.filter(k => !process.env[k]);
   res.json({
-    configured: graphConfigurado(),
-    smtpUser: graphConfigurado() ? '***configurado***' : 'nao configurado'
+    configured: emFalta.length === 0,
+    emFalta,
+    smtpUser: emFalta.length === 0 ? '***configurado***' : 'nao configurado'
   });
 });
 
